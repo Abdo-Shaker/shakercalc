@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Outer shadow of the raised dark-silver physical button -->
+    <path
+        android:fillColor="#40000000"
+        android:pathData="M24,30 Q24,23 31,23 L77,23 Q84,23 84,30 L84,81 Q84,88 77,88 L31,88 Q24,88 24,81 Z" />
+    <!-- Dark-silver brushed button body -->
+    <path
+        android:pathData="M24,28 Q24,22 30,22 L78,22 Q84,22 84,28 L84,78 Q84,84 78,84 L30,84 Q24,84 24,78 Z"
+        android:strokeColor="#9AA4B2"
+        android:strokeWidth="1.2">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="54"
+                android:startY="22"
+                android:endX="54"
+                android:endY="84"
+                android:type="linear">
+                <item android:color="#646D7C" android:offset="0.0" />
+                <item android:color="#49515E" android:offset="0.55" />
+                <item android:color="#373D48" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- Subtle inner top highlight bevel -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#48FFFFFF"
+        android:strokeWidth="1"
+        android:pathData="M30,23.5 L78,23.5" />
+    <!-- Crisp white-silver '+' symbol matching Casio dark-silver key -->
+    <path
+        android:fillColor="#F4F6F9"
+        android:pathData="M50.5,37 L57.5,37 L57.5,49.5 L70,49.5 L70,56.5 L57.5,56.5 L57.5,69 L50.5,69 L50.5,56.5 L38,56.5 L38,49.5 L50.5,49.5 Z" />
+</vector>
