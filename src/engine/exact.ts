@@ -1,5 +1,5 @@
 import Decimal from 'decimal.js';
-import type { AngleUnit, FractionFormat } from '../types/calculator';
+import type { AngleUnit, FractionFormat, SerializedExact } from '../types/calculator';
 
 // Configure high precision internally so 10-digit/15-digit Casio rounding is exact
 Decimal.set({ precision: 34, rounding: Decimal.ROUND_HALF_UP });
@@ -449,16 +449,20 @@ function angleTo15DegMultiple(val: ExactVal, unit: AngleUnit): number | null {
   return Number(((scaled.n % 24n) + 24n) % 24n);
 }
 
-export function exactTrig(fn: 'sin' | 'cos' | 'tan', val: ExactVal, unit: AngleUnit): ExactVal | null {
+export function exactTrig(fn: 'sin' | 'cos' | 'tan' | 'cot', val: ExactVal, unit: AngleUnit): ExactVal | null {
   const idx = angleTo15DegMultiple(val, unit);
   if (idx === null) return null;
   if (fn === 'sin') return sinExact15Index(idx);
   if (fn === 'cos') return sinExact15Index(idx + 6);
-  // tan
   const s = sinExact15Index(idx);
   const c = sinExact15Index(idx + 6);
-  if (surdIsZero(c.constPart)) throw new Error('Math ERROR');
-  return exactDiv(s, c);
+  if (fn === 'tan') {
+    if (surdIsZero(c.constPart)) throw new Error('Math ERROR');
+    return exactDiv(s, c);
+  }
+  // cot
+  if (surdIsZero(s.constPart)) throw new Error('Math ERROR');
+  return exactDiv(c, s);
 }
 
 function surdEquals(a: SurdMap, b: SurdMap): boolean {
@@ -478,7 +482,7 @@ function degToExactAngle(degNum: bigint, degDen: bigint, unit: AngleUnit): Exact
   return exactPi(ratDiv(deg, rat(180n, 1n)));
 }
 
-export function exactInvTrig(fn: 'asin' | 'acos' | 'atan', val: ExactVal, unit: AngleUnit): ExactVal | null {
+export function exactInvTrig(fn: 'asin' | 'acos' | 'atan' | 'acot', val: ExactVal, unit: AngleUnit): ExactVal | null {
   if (!surdIsZero(val.piPart)) return null;
   const m = val.constPart;
 
@@ -503,7 +507,7 @@ export function exactInvTrig(fn: 'asin' | 'acos' | 'atan', val: ExactVal, unit: 
     return null;
   }
 
-  // atan
+  // atan / acot
   const tanTable: Array<{ v: SurdMap; deg: bigint }> = [
     { v: surdZero(), deg: 0n },
     { v: new Map([[3n, rat(1n, 3n)]]), deg: 30n },
@@ -514,7 +518,10 @@ export function exactInvTrig(fn: 'asin' | 'acos' | 'atan', val: ExactVal, unit: 
     { v: new Map([[3n, rat(-1n, 1n)]]), deg: -60n },
   ];
   for (const row of tanTable) {
-    if (surdEquals(m, row.v)) return degToExactAngle(row.deg, 1n, unit);
+    if (surdEquals(m, row.v)) {
+      const deg = fn === 'atan' ? row.deg : 90n - row.deg;
+      return degToExactAngle(deg, 1n, unit);
+    }
   }
   return null;
 }
@@ -638,6 +645,25 @@ export function exactToLatex(val: ExactVal, fractionFormat: FractionFormat = 'd/
       return `${signPrefix}\\frac{${numStr}}{${p.den}}`;
     })
     .join('');
+}
+
+export function serializeExact(val: ExactVal): SerializedExact {
+  return {
+    constTerms: [...val.constPart.entries()].map(([rad, r]) => [rad.toString(), r.n.toString(), r.d.toString()]),
+    piTerms: [...val.piPart.entries()].map(([rad, r]) => [rad.toString(), r.n.toString(), r.d.toString()]),
+  };
+}
+
+export function deserializeExact(s: SerializedExact): ExactVal {
+  const constPart: SurdMap = new Map();
+  for (const [rad, n, d] of s.constTerms) {
+    constPart.set(BigInt(rad), rat(BigInt(n), BigInt(d)));
+  }
+  const piPart: SurdMap = new Map();
+  for (const [rad, n, d] of s.piTerms) {
+    piPart.set(BigInt(rad), rat(BigInt(n), BigInt(d)));
+  }
+  return { constPart, piPart };
 }
 
 // Keep unused export clean if needed

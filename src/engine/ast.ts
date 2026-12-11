@@ -23,6 +23,8 @@ export function cloneItem(item: ExprItem, preserveIds = false): ExprItem {
     case 'const':
     case 'conv':
       return { ...item };
+    case 'anschip':
+      return { ...item, value: JSON.parse(JSON.stringify(item.value)) };
     case 'frac':
       return { kind: 'frac', num: cloneSlot(item.num, preserveIds), den: cloneSlot(item.den, preserveIds) };
     case 'mixedfrac':
@@ -65,6 +67,12 @@ export function cloneItem(item: ExprItem, preserveIds = false): ExprItem {
         start: cloneSlot(item.start, preserveIds),
         end: cloneSlot(item.end, preserveIds),
       };
+    case 'limit':
+      return {
+        kind: 'limit',
+        fn: cloneSlot(item.fn, preserveIds),
+        to: cloneSlot(item.to, preserveIds),
+      };
   }
 }
 
@@ -92,6 +100,8 @@ export function getChildSlots(item: ExprItem): Slot[] {
       return [item.start, item.end, item.fn];
     case 'prod':
       return [item.start, item.end, item.fn];
+    case 'limit':
+      return [item.to, item.fn];
     default:
       return [];
   }
@@ -408,6 +418,11 @@ export function moveCursor(
         if (target.id !== loc.slot.id) {
           return { slotId: target.id, index: target.items.length };
         }
+      } else if (p.kind === 'limit') {
+        const target = dir === 'DOWN' ? p.to : p.fn;
+        if (target.id !== loc.slot.id) {
+          return { slotId: target.id, index: target.items.length };
+        }
       } else if (p.kind === 'integral' || p.kind === 'sum' || p.kind === 'prod') {
         const lower = p.kind === 'integral' ? p.lower : p.start;
         const upper = p.kind === 'integral' ? p.upper : p.end;
@@ -437,6 +452,8 @@ export function slotToText(slot: Slot): string {
           return item.symbol;
         case 'conv':
           return item.label;
+        case 'anschip':
+          return `(${item.label})`;
         case 'frac':
           return `(${slotToText(item.num)})/(${slotToText(item.den)})`;
         case 'mixedfrac':
@@ -459,6 +476,8 @@ export function slotToText(slot: Slot): string {
           return `Σ(${slotToText(item.fn)}, X=${slotToText(item.start)}..${slotToText(item.end)})`;
         case 'prod':
           return `Π(${slotToText(item.fn)}, X=${slotToText(item.start)}..${slotToText(item.end)})`;
+        case 'limit':
+          return `lim(X→${slotToText(item.to)})(${slotToText(item.fn)})`;
       }
     })
     .join('');
@@ -488,6 +507,8 @@ export function slotToLatex(slot: Slot): string {
           return `\\text{${item.symbol}}`;
         case 'conv':
           return `\\rightarrow\\text{${item.label}}`;
+        case 'anschip':
+          return item.label;
         case 'frac':
           return `\\frac{${slotToLatex(item.num) || '\\square'}}{${slotToLatex(item.den) || '\\square'}}`;
         case 'mixedfrac':
@@ -510,6 +531,8 @@ export function slotToLatex(slot: Slot): string {
           return `\\sum_{X=${slotToLatex(item.start)}}^{${slotToLatex(item.end)}} ${slotToLatex(item.fn)}`;
         case 'prod':
           return `\\prod_{X=${slotToLatex(item.start)}}^{${slotToLatex(item.end)}} ${slotToLatex(item.fn)}`;
+        case 'limit':
+          return `\\lim_{X\\to ${slotToLatex(item.to)}} \\left(${slotToLatex(item.fn)}\\right)`;
       }
     })
     .join('');

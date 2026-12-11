@@ -4,7 +4,7 @@ import { createSlot } from '../ast';
 import { evaluateBaseN, formatBaseN } from '../basen';
 import { solveCubic, solveLinear2x2, solveLinear3x3, solveQuadratic } from '../eqn';
 import { evaluateSlot, formatEvalResultText, solveEquationSlot, type EvalEnv } from '../evaluator';
-import { exactToText } from '../exact';
+import { exactToText, serializeExact } from '../exact';
 import { computeStatSummary, evalStatFunction } from '../stat';
 import { generateFunctionTable } from '../table';
 import type { CalcSettings, ExprItem, Slot } from '../../types/calculator';
@@ -283,5 +283,69 @@ describe('CMPLX, MATRIX, VECTOR, BASE-N, EQN, STAT, TABLE modes', () => {
       { x: 1, fx: 1, gx: 3 },
       { x: 2, fx: 4, gx: 5 },
     ]);
+  });
+
+  it('evaluates GCD, LCM, mod, divR, Ceil, Floor, Cot, Cot⁻¹ and Limit', () => {
+    const gcdSlot = createSlot([{ kind: 'token', label: 'GCD(', fn: 'gcd' }, ...chars('24,36)')]);
+    expect(evaluateSlot(gcdSlot, defaultEnv()).dec.toNumber()).toBe(12);
+
+    const lcmSlot = createSlot([{ kind: 'token', label: 'LCM(', fn: 'lcm' }, ...chars('12,18)')]);
+    expect(evaluateSlot(lcmSlot, defaultEnv()).dec.toNumber()).toBe(36);
+
+    const modSlot = createSlot([...chars('17'), { kind: 'token', label: ' mod ', fn: 'mod' }, ...chars('5')]);
+    expect(evaluateSlot(modSlot, defaultEnv()).dec.toNumber()).toBe(2);
+
+    const divRSlot = createSlot([...chars('17'), { kind: 'token', label: ' ÷R ', fn: 'divR' }, ...chars('5')]);
+    const divR = evaluateSlot(divRSlot, defaultEnv());
+    expect(divR.kind).toBe('divrem');
+    expect(divR.divrem?.q.toNumber()).toBe(3);
+    expect(divR.divrem?.r.toNumber()).toBe(2);
+
+    const ceilSlot = createSlot([{ kind: 'token', label: 'Ceil(', fn: 'ceil' }, ...chars('3.2)')]);
+    const floorSlot = createSlot([{ kind: 'token', label: 'Floor(', fn: 'floor' }, ...chars('3.9)')]);
+    expect(evaluateSlot(ceilSlot, defaultEnv()).dec.toNumber()).toBe(4);
+    expect(evaluateSlot(floorSlot, defaultEnv()).dec.toNumber()).toBe(3);
+
+    const cotSlot = createSlot([{ kind: 'token', label: 'Cot(', fn: 'cot' }, ...chars('30)')]);
+    expect(exactToText(evaluateSlot(cotSlot, defaultEnv()).exact!)).toBe('√(3)');
+
+    const acotSlot = createSlot([{ kind: 'token', label: 'Cot⁻¹(', fn: 'acot' }, ...chars('1)')]);
+    expect(evaluateSlot(acotSlot, defaultEnv()).dec.toNumber()).toBe(45);
+
+    // lim_{X->2} (X^2 - 4)/(X - 2) = 4
+    const limSlot = createSlot([
+      {
+        kind: 'limit',
+        fn: createSlot([
+          {
+            kind: 'frac',
+            num: createSlot([{ kind: 'pow', base: createSlot(chars('X')), exp: createSlot(chars('2')) }, ...chars('-4')]),
+            den: createSlot(chars('X-2')),
+          },
+        ]),
+        to: createSlot(chars('2')),
+      },
+    ]);
+    expect(evaluateSlot(limSlot, defaultEnv()).dec.toNumber()).toBeCloseTo(4, 6);
+  });
+
+  it('evaluates serialized ans-chip chains preserving exact fractions', () => {
+    const first = evaluateSlot(createSlot(chars('95÷3')), defaultEnv());
+    expect(exactToText(first.exact!)).toBe('95/3');
+
+    const chained = createSlot([
+      {
+        kind: 'anschip',
+        label: '95/3',
+        value: {
+          kind: 'scalar',
+          dec: first.dec.toString(),
+          exact: serializeExact(first.exact!),
+        },
+      },
+      ...chars('÷3'),
+    ]);
+    const second = evaluateSlot(chained, defaultEnv());
+    expect(exactToText(second.exact!)).toBe('95/9');
   });
 });

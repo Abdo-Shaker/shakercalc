@@ -13,7 +13,7 @@ export type DisplayMode = 'MthIO' | 'LineIO';
 export type FractionFormat = 'ab/c' | 'd/c';
 export type ComplexDisplay = 'a+bi' | 'r<theta';
 export type BaseKind = 'DEC' | 'HEX' | 'BIN' | 'OCT';
-export type ThemeMode = 'classic' | 'oled-dark' | 'modern-light';
+export type ThemeMode = 'mint' | 'oled-dark' | 'classic' | 'modern-light';
 
 export type NumberFormat =
   | { kind: 'NORM'; variant: 1 | 2 }
@@ -39,11 +39,27 @@ export interface Slot {
   items: ExprItem[];
 }
 
+export interface SerializedExact {
+  constTerms: Array<[string, string, string]>; // [rad, n, d]
+  piTerms: Array<[string, string, string]>;
+}
+
+export type SerializedChipValue =
+  | { kind: 'scalar'; dec: string; exact?: SerializedExact | null }
+  | {
+      kind: 'complex';
+      re: string;
+      im: string;
+      exactRe?: SerializedExact | null;
+      exactIm?: SerializedExact | null;
+    };
+
 export type ExprItem =
   | { kind: 'char'; ch: string }
   | { kind: 'token'; label: string; fn: string }
   | { kind: 'const'; code: number; symbol: string }
   | { kind: 'conv'; code: number; label: string }
+  | { kind: 'anschip'; label: string; value: SerializedChipValue }
   | { kind: 'frac'; num: Slot; den: Slot }
   | { kind: 'mixedfrac'; whole: Slot; num: Slot; den: Slot }
   | { kind: 'sqrt'; rad: Slot }
@@ -54,7 +70,8 @@ export type ExprItem =
   | { kind: 'integral'; fn: Slot; lower: Slot; upper: Slot }
   | { kind: 'deriv'; fn: Slot; at: Slot }
   | { kind: 'sum'; fn: Slot; start: Slot; end: Slot }
-  | { kind: 'prod'; fn: Slot; start: Slot; end: Slot };
+  | { kind: 'prod'; fn: Slot; start: Slot; end: Slot }
+  | { kind: 'limit'; fn: Slot; to: Slot };
 
 export interface CursorPos {
   slotId: string;

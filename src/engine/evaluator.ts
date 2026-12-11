@@ -11,6 +11,7 @@ import type {
   VectorData,
 } from '../types/calculator';
 import {
+  deserializeExact,
   exactAdd,
   exactCbrt,
   exactDiv,
@@ -43,13 +44,14 @@ export interface ComplexVal {
 }
 
 export interface EvalValue {
-  kind: 'scalar' | 'complex' | 'matrix' | 'vector' | 'polrec';
+  kind: 'scalar' | 'complex' | 'matrix' | 'vector' | 'polrec' | 'divrem';
   dec: Decimal;
   exact?: ExactVal | null;
   complex?: ComplexVal;
   matrix?: MatrixData;
   vector?: VectorData;
   polrec?: { label1: string; val1: Decimal; label2: string; val2: Decimal };
+  divrem?: { q: Decimal; r: Decimal };
   displayOverride?: 'r<theta' | 'a+bi' | 'sexagesimal';
 }
 
@@ -420,6 +422,11 @@ function tokenizeSlot(slot: Slot, env: EvalEnv): PTok[] {
         i++;
         continue;
       }
+      if (ch === '∞') {
+        toks.push({ t: 'num', raw: '∞', val: scalarVal(new Decimal(Infinity), null) });
+        i++;
+        continue;
+      }
       if (ch === 'i') {
         if (env.mode !== 'CMPLX') throw new Error('Syntax ERROR');
         toks.push({
@@ -439,7 +446,7 @@ function tokenizeSlot(slot: Slot, env: EvalEnv): PTok[] {
         i++;
         continue;
       }
-      if (/^[A-FXYM]$/.test(ch)) {
+      if (/^[A-FXYMt]$/.test(ch)) {
         toks.push({ t: 'var', name: ch });
         i++;
         continue;
@@ -489,13 +496,41 @@ function tokenizeSlot(slot: Slot, env: EvalEnv): PTok[] {
       continue;
     }
 
+    if (it.kind === 'anschip') {
+      const sv = it.value;
+      if (sv.kind === 'complex') {
+        const re = new Decimal(sv.re);
+        const im = new Decimal(sv.im);
+        toks.push({
+          t: 'num',
+          raw: it.label,
+          val: {
+            kind: 'complex',
+            dec: re,
+            complex: {
+              re,
+              im,
+              exactRe: sv.exactRe ? deserializeExact(sv.exactRe) : null,
+              exactIm: sv.exactIm ? deserializeExact(sv.exactIm) : null,
+            },
+          },
+        });
+      } else {
+        const dec = new Decimal(sv.dec);
+        const ex = sv.exact ? deserializeExact(sv.exact) : null;
+        toks.push({ t: 'num', raw: it.label, val: scalarVal(dec, ex) });
+      }
+      i++;
+      continue;
+    }
+
     if (it.kind === 'token') {
       if (it.fn === 'Ans' || it.fn === 'PreAns' || it.fn === 'MatA' || it.fn === 'MatB' || it.fn === 'MatC' || it.fn === 'MatAns' || it.fn === 'VctA' || it.fn === 'VctB' || it.fn === 'VctC' || it.fn === 'VctAns') {
         toks.push({ t: 'var', name: it.fn });
       } else if (it.fn === 'Ran#') {
         const r = Math.floor(Math.random() * 1000) / 1000;
         toks.push({ t: 'num', raw: 'Ran#', val: scalarVal(new Decimal(r), exactFromNumberString(r.toFixed(3))) });
-      } else if (it.fn === 'nPr' || it.fn === 'nCr' || it.fn === 'dot') {
+      } else if (it.fn === 'nPr' || it.fn === 'nCr' || it.fn === 'dot' || it.fn === 'mod' || it.fn === 'divR') {
         toks.push({ t: 'op', op: it.fn });
       } else if (it.fn === 'toPolar') {
         toks.push({ t: 'disp', kind: 'r<theta' });
@@ -582,7 +617,10 @@ class Parser {
     let left = this.parseImplicitMul();
     while (true) {
       const p = this.peek();
-      if (p?.t === 'op' && (p.op === '×' || p.op === '÷' || p.op === 'nPr' || p.op === 'nCr' || p.op === 'dot')) {
+      if (
+        p?.t === 'op' &&
+        (p.op === '×' || p.op === '÷' || p.op === 'nPr' || p.op === 'nCr' || p.op === 'dot' || p.op === 'mod' || p.op === 'divR')
+      ) {
         this.consume();
         const right = this.parseImplicitMul();
         left = applyBinaryMulDiv(left, right, p.op, this.env);
@@ -924,6 +962,19 @@ function applyBinaryMulDiv(a: EvalValue, b: EvalValue, op: string, env: EvalEnv)
     const val = nCrDec(a.dec.toNumber(), b.dec.toNumber());
     return scalarVal(val, exactFromNumberString(val.toFixed(0)));
   }
+  if (op === 'mod') {
+    if (b.dec.isZero()) throw new Error('Math ERROR');
+    const q = a.dec.div(b.dec).floor();
+    const r = a.dec.minus(q.times(b.dec));
+    const ex = r.isInteger() ? exactFromInt(BigInt(r.toFixed(0))) : null;
+    return scalarVal(r, ex);
+  }
+  if (op === 'divR') {
+    if (b.dec.isZero()) throw new Error('Math ERROR');
+    const q = a.dec.div(b.dec).trunc();
+    const r = a.dec.minus(q.times(b.dec));
+    return { kind: 'divrem', dec: q, divrem: { q, r } };
+  }
   throw new Error('Syntax ERROR');
 }
 
@@ -1099,6 +1150,36 @@ function evalFunctionCall(fn: string, args: EvalValue[], env: EvalEnv): EvalValu
     return scalarVal(new Decimal(r), exactFromInt(r));
   }
 
+  if (fn === 'gcd' || fn === 'lcm') {
+    if (args.length < 2) throw new Error('Syntax ERROR');
+    const nums = args.map((arg) => {
+      if (arg.kind !== 'scalar' || !arg.dec.isInteger()) throw new Error('Math ERROR');
+      return BigInt(arg.dec.toFixed(0));
+    });
+    const absB = (x: bigint) => (x < 0n ? -x : x);
+    const gcd2 = (x: bigint, y: bigint) => {
+      let a0 = absB(x);
+      let b0 = absB(y);
+      while (b0 !== 0n) {
+        const tmp = a0 % b0;
+        a0 = b0;
+        b0 = tmp;
+      }
+      return a0;
+    };
+    if (fn === 'gcd') {
+      if (nums.every((x) => x === 0n)) throw new Error('Math ERROR');
+      const g = nums.reduce((acc, v) => gcd2(acc, v));
+      return scalarVal(new Decimal(g.toString()), exactFromInt(g));
+    }
+    // lcm
+    const l = nums.reduce((acc, v) => {
+      if (acc === 0n || v === 0n) return 0n;
+      return absB((acc / gcd2(acc, v)) * v);
+    });
+    return scalarVal(new Decimal(l.toString()), exactFromInt(l));
+  }
+
   if (fn.startsWith('stat:')) {
     const key = fn.slice(5);
     if (args.length !== 1 || args[0].kind !== 'scalar' || !env.statFuncs) throw new Error('Syntax ERROR');
@@ -1110,27 +1191,55 @@ function evalFunctionCall(fn: string, args: EvalValue[], env: EvalEnv): EvalValu
   const a = args[0];
   if (a.kind !== 'scalar') throw new Error('Math ERROR');
 
-  if (fn === 'sin' || fn === 'cos' || fn === 'tan') {
+  if (fn === 'sin' || fn === 'cos' || fn === 'tan' || fn === 'cot') {
     const ex = a.exact ? exactTrig(fn, a.exact, env.settings.angleUnit) : null;
     return exactOrDecScalar(ex, () => {
+      const degEquiv = env.settings.angleUnit === 'DEG' ? a.dec : env.settings.angleUnit === 'GRAD' ? a.dec.times(0.9) : a.dec.times(180).div(Decimal.acos(-1));
       if (fn === 'tan') {
-        const degEquiv = env.settings.angleUnit === 'DEG' ? a.dec : env.settings.angleUnit === 'GRAD' ? a.dec.times(0.9) : a.dec.times(180).div(Decimal.acos(-1));
         const mod180 = degEquiv.mod(180).abs();
         if (mod180.minus(90).abs().lt(new Decimal('1e-12'))) throw new Error('Math ERROR');
       }
+      if (fn === 'cot') {
+        const mod180 = degEquiv.mod(180).abs();
+        if (mod180.lt(new Decimal('1e-12')) || mod180.minus(180).abs().lt(new Decimal('1e-12'))) throw new Error('Math ERROR');
+      }
       const rad = a.dec.times(angleFactor);
-      const val = fn === 'sin' ? Decimal.sin(rad) : fn === 'cos' ? Decimal.cos(rad) : Decimal.tan(rad);
+      const val =
+        fn === 'sin'
+          ? Decimal.sin(rad)
+          : fn === 'cos'
+            ? Decimal.cos(rad)
+            : fn === 'tan'
+              ? Decimal.tan(rad)
+              : new Decimal(1).div(Decimal.tan(rad));
       return val.abs().lt(new Decimal('1e-14')) ? new Decimal(0) : val;
     });
   }
 
-  if (fn === 'asin' || fn === 'acos' || fn === 'atan') {
+  if (fn === 'asin' || fn === 'acos' || fn === 'atan' || fn === 'acot') {
     if ((fn === 'asin' || fn === 'acos') && a.dec.abs().gt(1)) throw new Error('Math ERROR');
     const ex = a.exact ? exactInvTrig(fn, a.exact, env.settings.angleUnit) : null;
     return exactOrDecScalar(ex, () => {
-      const rad = fn === 'asin' ? Decimal.asin(a.dec) : fn === 'acos' ? Decimal.acos(a.dec) : Decimal.atan(a.dec);
+      let rad: Decimal;
+      if (fn === 'acot') {
+        rad = a.dec.isZero()
+          ? Decimal.acos(-1).div(2)
+          : Decimal.atan(new Decimal(1).div(a.dec));
+        if (a.dec.isNegative()) rad = rad.plus(Decimal.acos(-1));
+      } else {
+        rad = fn === 'asin' ? Decimal.asin(a.dec) : fn === 'acos' ? Decimal.acos(a.dec) : Decimal.atan(a.dec);
+      }
       return rad.times(invAngleFactor);
     });
+  }
+
+  if (fn === 'ceil') {
+    const c = a.dec.ceil();
+    return scalarVal(c, c.isFinite() ? exactFromInt(BigInt(c.toFixed(0))) : null);
+  }
+  if (fn === 'floor') {
+    const f = a.dec.floor();
+    return scalarVal(f, f.isFinite() ? exactFromInt(BigInt(f.toFixed(0))) : null);
   }
 
   if (fn === 'sinh') return scalarVal(Decimal.sinh(a.dec), null);
@@ -1330,6 +1439,16 @@ function evalAstItem(item: ExprItem, env: EvalEnv): EvalValue {
       }
       return exactOrDecScalar(exProd, () => prod);
     }
+    case 'limit': {
+      const toVal = evalSlotInternal(item.to, env);
+      if (toVal.kind !== 'scalar') throw new Error('Math ERROR');
+      const target = toVal.dec.toNumber();
+      const lim = evalNumericalLimit((x) => evalFnWithX(item.fn, x, env), target);
+      if (!Number.isFinite(lim)) throw new Error('Math ERROR');
+      const snapped = Math.abs(lim) < 1e-11 ? 0 : Math.abs(lim - Math.round(lim)) < 1e-8 ? Math.round(lim) : lim;
+      const ex = Number.isInteger(snapped) ? exactFromInt(snapped) : null;
+      return scalarVal(new Decimal(snapped), ex);
+    }
     default:
       throw new Error('Syntax ERROR');
   }
@@ -1429,6 +1548,30 @@ export function numericDerivative(f: (x: number) => number, x: number): number {
   const rich = (4 * d2 - d1) / 3;
   if (!Number.isFinite(rich)) throw new Error('Math ERROR');
   return rich;
+}
+
+export function evalNumericalLimit(f: (x: number) => number, target: number): number {
+  if (!Number.isFinite(target)) {
+    const sign = target > 0 ? 1 : -1;
+    const v1 = f(sign * 1e4);
+    const v2 = f(sign * 1e5);
+    const v3 = f(sign * 1e6);
+    if (!Number.isFinite(v3)) throw new Error('Math ERROR');
+    if (Math.abs(v3 - v2) < 1e-4 || Math.abs(v3 - v1) < 1e-3) return v3;
+    throw new Error('Math ERROR');
+  }
+  const eps = 1e-6;
+  const l1 = f(target - 1e-5);
+  const l2 = f(target - eps);
+  const r1 = f(target + 1e-5);
+  const r2 = f(target + eps);
+  if (!Number.isFinite(l2) || !Number.isFinite(r2)) throw new Error('Math ERROR');
+  if (Math.abs(l2 - r2) > 1e-3 * Math.max(1, Math.abs(l2))) {
+    throw new Error('Math ERROR');
+  }
+  const avg = 0.5 * (l2 + r2);
+  if (Math.abs(avg - 0.5 * (l1 + r1)) < 1e-3 * Math.max(1, Math.abs(avg))) return avg;
+  return avg;
 }
 
 /**
@@ -1550,6 +1693,9 @@ export function formatEvalResultText(
       ? formatEngineering(d, engShift).text
       : formatDecimalCasio(d, settings.numberFormat).text;
 
+  if (val.kind === 'divrem' && val.divrem) {
+    return `${fmt(val.divrem.q)}, R=${fmt(val.divrem.r)}`;
+  }
   if (val.kind === 'polrec' && val.polrec) {
     return `${val.polrec.label1}=${fmt(val.polrec.val1)}, ${val.polrec.label2}=${fmt(val.polrec.val2)}`;
   }

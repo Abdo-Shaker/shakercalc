@@ -1,5 +1,5 @@
 import React from 'react';
-import { buildExactDisplay, type ExactVal } from '../engine/exact';
+import { buildExactDisplay, deserializeExact, type ExactVal } from '../engine/exact';
 import type { CursorPos, ExprItem, FractionFormat, Slot } from '../types/calculator';
 
 interface SlotViewProps {
@@ -82,6 +82,31 @@ const ItemView: React.FC<ItemViewProps> = ({ item, cursor, onFocusSlot }) => {
       return <span className="vpam-const">{item.symbol}</span>;
     case 'conv':
       return <span className="vpam-conv">▸{item.label}</span>;
+    case 'anschip': {
+      if (
+        !item.label.includes('.') &&
+        !item.label.includes('×10^') &&
+        item.value.kind === 'scalar' &&
+        item.value.exact
+      ) {
+        return (
+          <span className="vpam-anschip">
+            <ExactResultView exact={deserializeExact(item.value.exact)} fractionFormat="d/c" />
+          </span>
+        );
+      }
+      const sciIdx = item.label.indexOf('×10^');
+      if (sciIdx >= 0) {
+        const mant = item.label.slice(0, sciIdx);
+        const exp = item.label.slice(sciIdx + 4);
+        return (
+          <span className="vpam-anschip">
+            {mant}×10<sup>{exp}</sup>
+          </span>
+        );
+      }
+      return <span className="vpam-anschip">{item.label}</span>;
+    }
     case 'frac':
       return (
         <span className="vpam-frac">
@@ -209,6 +234,20 @@ const ItemView: React.FC<ItemViewProps> = ({ item, cursor, onFocusSlot }) => {
             <span className="vpam-bigop-sym">{item.kind === 'sum' ? 'Σ' : 'Π'}</span>
             <span className="vpam-bigop-bot">
               X=<SlotView slot={item.start} cursor={cursor} onFocusSlot={onFocusSlot} compact />
+            </span>
+          </span>
+          <span className="vpam-bigop-paren">(</span>
+          <SlotView slot={item.fn} cursor={cursor} onFocusSlot={onFocusSlot} />
+          <span className="vpam-bigop-paren">)</span>
+        </span>
+      );
+    case 'limit':
+      return (
+        <span className="vpam-bigop">
+          <span className="vpam-bigop-limits">
+            <span className="vpam-lim-word">lim</span>
+            <span className="vpam-bigop-bot">
+              X→<SlotView slot={item.to} cursor={cursor} onFocusSlot={onFocusSlot} compact />
             </span>
           </span>
           <span className="vpam-bigop-paren">(</span>
