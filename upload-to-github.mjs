@@ -2,8 +2,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline/promises';
 import { stdin as input, stdout as output } from 'node:process';
+import { fileURLToPath } from 'node:url';
 
-const ROOT = process.cwd();
+const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const IGNORE_DIRS = new Set(['node_modules', 'dist', '.git', '.gradle', 'build', '.idea']);
 const IGNORE_PATHS = new Set(['android/app/src/main/assets/public']);
 const IGNORE_FILES = new Set(['local.properties', '.DS_Store']);
@@ -144,10 +145,11 @@ async function main() {
       body: JSON.stringify({ base_tree: baseTreeSha, tree: treeEntries }),
     });
 
+    const commitMessage = `Update ShakerCalc (${new Date().toISOString().replace('T', ' ').slice(0, 19)} UTC)`;
     const commit = await ghApi(`/repos/${owner}/${repoInput}/git/commits`, token, {
       method: 'POST',
       body: JSON.stringify({
-        message: 'Build ShakerCalc fx-991ES PLUS Android app',
+        message: commitMessage,
         tree: tree.sha,
         parents: [baseCommitSha],
       }),
@@ -158,9 +160,10 @@ async function main() {
       body: JSON.stringify({ sha: commit.sha }),
     });
 
-    console.log('\nUpload complete! GitHub Actions is now compiling ShakerCalc.apk in the cloud.');
+    console.log(`\nUpload complete! Commit: ${commit.sha.slice(0, 7)} — "${commitMessage}"`);
+    console.log(`GitHub Actions is now compiling ShakerCalc.apk in the cloud.`);
     console.log(`Open in browser: https://github.com/${owner}/${repoInput}/actions`);
-    console.log('Wait ~2 minutes, open the latest workflow run, and download "ShakerCalc-APK" at the bottom!\n');
+    console.log('Wait ~2 minutes for the run with the new timestamp, then download "ShakerCalc-APK" at the bottom!\n');
   } finally {
     rl.close();
   }
